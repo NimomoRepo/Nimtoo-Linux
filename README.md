@@ -1,3 +1,6 @@
 <p align="center">
-  <img src="logo/lotus-logo-clear.png" alt="Lotus: source made easy" width="480">
+  <picture>
+    <source media="(prefers-color-scheme: dark)" srcset="logo/nimtoo-logo-dark.svg">
+    <img src="logo/nimtoo-logo.svg" alt="Nimtoo Linux" width="420">
+  </picture>
 </p>
