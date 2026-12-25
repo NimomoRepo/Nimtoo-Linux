@@ -1,6 +1,6 @@
 <p align="center">
   <picture>
-    <source media="(prefers-color-scheme: dark)" srcset="logo/nimtoo-logo-dark.svg">
+    <source media="(prefers-color-scheme: dark)" srcset="logo/nimtoo-logo-dark.png">
     <img src="logo/nimtoo-logo.png" alt="Nimtoo Linux" width="420">
   </picture>
 </p>
