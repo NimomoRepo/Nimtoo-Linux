@@ -53,7 +53,7 @@ lotus build firefox with wayland without telemetry
 - [x] Works with the Gentoo and GURU package lists
 - [ ] Starter system for installing Nimtoo
 - [ ] Install guide
-- [ ] [Your next goal]
+- [ ] Usability and upgrades
 
 ## Helping out
 
