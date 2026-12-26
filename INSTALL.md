@@ -318,12 +318,6 @@ cat /etc/fstab
 
 ### 5.4 Installing the boot menu
 
-Give it its name:
-
-```bash
-echo 'GRUB_DISTRIBUTOR="Nimtoo Linux"' >> /etc/default/grub
-```
-
 Install it, for **UEFI**:
 
 ```bash
@@ -339,7 +333,7 @@ grub-install --target=i386-pc /dev/sda
 Then, for everyone:
 
 ```bash
-grub-mkconfig -o /boot/grub/grub.cfg
+nimctl boot
 ```
 
 ---
@@ -451,20 +445,16 @@ Take out the USB stick, and the leaf should greet you.
 
 ### 7.1 Staying up to date
 
-Get the newest package lists, then upgrade:
+One command updates everything: Nimtoo, Lotus, your packages, the kernel and the boot menu.
 
 ```bash
-lotus sync
+nimctl update
 ```
 
-```bash
-lotus upgrade
-```
-
-Only if that installed a new kernel, refresh the boot menu:
+It never overwrites settings you changed. If new versions of them are waiting, it says so, and this lets you choose:
 
 ```bash
-grub-mkconfig -o /boot/grub/grub.cfg
+lotus settings
 ```
 
 ### 7.2 Installing things
@@ -478,6 +468,8 @@ Just say what you want:
 | `lotus build firefox with wayland` | Compiles and installs it |
 | `lotus remove firefox` | Uninstalls it |
 | `lotus help` | Shows everything else |
+| `nimfetch` | Shows off your Nimtoo |
+| `lotus look` | Changes how Lotus looks |
 
 Nimtoo doesn't choose a desktop for you. That choice is yours !
 

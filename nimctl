@@ -1,7 +1,8 @@
 #!/bin/bash
-# nimctl: turns a Gentoo system into Nimtoo Linux.
+# nimctl: turns a Gentoo system into Nimtoo Linux, and keeps it up to date.
 #
 #   nimctl convert nimtoo
+#   nimctl update
 #
 # Every step can be repeated, so after a failure the same command carries on.
 set -uo pipefail
@@ -11,6 +12,7 @@ kit=/usr/share/nimtoo/system      # the files that make it Nimtoo
 state=/var/lib/nimtoo             # what the conversion remembers
 saved=$state/before               # Gentoo's versions of the files it replaced
 trees=/var/db/repos
+release=${NIMTOO_RELEASE:-https://github.com/NimomoRepo/Nimtoo-Linux/releases/latest/download}
 
 # ---- How it looks: change the words and colours here ------------------------
 if [[ -t 1 && ${TERM:-dumb} != dumb ]]; then
@@ -24,9 +26,13 @@ fail()  { printf '\n%snimctl:%s %s\n' "$pink" "$off" "$1" >&2; exit 1; }
 
 help() {
 	cat <<END
-nimctl turns a Gentoo system into Nimtoo Linux.
+nimctl looks after Nimtoo Linux as a whole. Single programs are up to 'lotus'.
 
-  nimctl convert nimtoo        show what will change, ask, and convert
+  nimctl update                update everything: Nimtoo, Lotus, packages, kernel
+  nimctl update now            the same without asking
+  nimctl boot                  write the boot menu again
+
+  nimctl convert nimtoo        turn a Gentoo system into Nimtoo
   nimctl convert nimtoo now    the same without asking
   nimctl help                  this text
 END
@@ -59,7 +65,8 @@ plan() {
 	note "profile     $profile, as it is now"
 	note "packages    from Gentoo and GURU, looked after by Lotus"
 	note "building    git, and the packages that carry the system's name"
-	note "look        name, login screen, welcome text and prompt"
+	note "removed     Portage (emerge). Lotus does its work"
+	note "look        name, login screen, welcome text, prompt and boot menu"
 	note "kept        everything that is installed. Files it replaces go to $saved"
 	local own=()
 	[[ -d /etc/portage ]] && mapfile -t own < <(find /etc/portage/package.* -type f -size +0 2>/dev/null)
@@ -107,15 +114,25 @@ lists() {
 	fi
 }
 
-# put <file>: install one file of the kit, keeping what was there before.
+# put <file>: install one file of the kit. What was there before the first time
+# is kept. Settings the user changed later are never overwritten: the new
+# version waits next to them, for 'lotus settings'.
 put() {
-	local to=/$1 old=$saved/$1
-	mkdir -p "${to%/*}" "${old%/*}" "$state" || return
-	if ! grep -qsxF "$1" "$state/files"; then      # the first time only: later it is ours
+	local new=$kit/$1 to=/$1 old=$saved/$1 given=$state/given/$1 mode=644
+	[[ -x $new ]] && mode=755
+	mkdir -p "${to%/*}" "${old%/*}" "${given%/*}" || return
+	if ! grep -qsxF "$1" "$state/files"; then
 		if [[ -e $to || -L $to ]]; then cp -a "$to" "$old" || return; fi
 		echo "$1" >>"$state/files" || return
+	elif [[ $1 == etc/conf.d/hostname && -e $to ]]; then
+		return 0                                 # everyone's own
+	elif [[ -e $given ]] && { [[ ! -e $to ]] || cmp -s "$new" "$given"; }; then
+		return 0                                 # taken out by the user, or nothing new
+	elif [[ $1 == etc/* && -e $to ]] && ! cmp -s "$to" "$new" && ! cmp -s "$to" "$given" && ! cmp -s "$to" "$old"; then
+		to=${to%/*}/._cfg0000_${to##*/}
+		note "/$1 was changed by you, so it stays. 'lotus settings' shows what is new"
 	fi
-	cp "$kit/$1" "$to.nimctl" && chmod 644 "$to.nimctl" && mv -fT "$to.nimctl" "$to"
+	cp "$new" "$to.nimctl" && chmod $mode "$to.nimctl" && mv -fT "$to.nimctl" "$to" && cp "$new" "$given"
 }
 
 # Gentoo lets a distribution say who it is. OpenRC and baselayout, which writes
@@ -135,7 +152,114 @@ look() {
 	while IFS= read -r -d '' f; do
 		put "$f" || fail "/$f could not be written"
 	done < <(cd "$kit" && find . -type f -printf '%P\0' | sort -z)
-	note "login screen, welcome text and prompt"
+	note "name, login screen, welcome text, prompt and nimfetch"
+}
+
+installed() { local p=(/var/db/pkg/$1-[0-9]*/); (( ${#p[@]} )); }
+
+# Lotus builds as its own user, and Portage goes. Some tools, such as
+# gcc-config, call two small Portage programs; Nimtoo has its own of these.
+free() {
+	local p c
+	if ! getent passwd lotusbuild >/dev/null; then
+		useradd --system --user-group --no-create-home --home-dir /var/tmp/lotus --shell /sbin/nologin --comment "Lotus builds" lotusbuild ||
+			fail "the user that builds packages could not be made"
+		[[ ! -d /var/cache/distfiles ]] || chgrp -R lotusbuild /var/cache/distfiles
+	fi
+	if installed sys-apps/portage; then
+		step "Without Portage"
+		local names=(sys-apps/portage); ! installed virtual/package-manager || names+=(virtual/package-manager)
+		lotus remove "${names[@]}" now || fail "Portage could not be removed"
+		# Its own helpers go too, unless something else uses them.
+		for p in app-portage/getuto app-portage/gemato; do
+			! installed $p || lotus remove $p now >/dev/null </dev/null || note "$p stays, because other packages use it"
+		done
+	fi
+	for c in env-update portageq; do
+		cmp -s "/usr/share/nimtoo/compat/$c" "/usr/bin/$c" || install -m755 "/usr/share/nimtoo/compat/$c" "/usr/bin/$c" || fail "/usr/bin/$c could not be written"
+	done
+}
+
+# The boot menu, with the Nimtoo theme from /usr/share/nimtoo/grub. In
+# /etc/default/grub only lines that still are as Gentoo wrote them change.
+boot() {
+	local conf=/etc/default/grub theme=/boot/grub/themes/nimtoo
+	type -P grub-mkconfig >/dev/null && [[ -f $conf ]] || fail "there is no boot menu program yet. Install it with: lotus build sys-boot/grub"
+	step "Boot menu"
+	local f; for f in "$kit"/usr/share/nimtoo/grub/*; do put "${f#"$kit/"}"; done
+	mkdir -p "$theme" "$saved/etc/default" && cp /usr/share/nimtoo/grub/* "$theme/" || fail "the boot menu's theme could not be copied to $theme"
+	[[ -e $saved/$conf ]] || cp -a "$conf" "$saved/$conf"
+	sed -i -E -e 's|^GRUB_DISTRIBUTOR="Gentoo"$|GRUB_DISTRIBUTOR="Nimtoo"|' \
+		-e "s|^#?GRUB_THEME=\"/boot/grub/themes/(starfield\|gentoo_glass)/theme.txt\"\$|GRUB_THEME=\"$theme/theme.txt\"|" "$conf" || fail "$conf could not be changed"
+	grub-mkconfig -o /boot/grub/grub.cfg >"$state/boot.log" 2>&1 || { tail -n 15 "$state/boot.log" >&2; fail "the boot menu could not be written"; }
+	local n; n=$(kernels | wc -l)
+	(( n )) && note "written, with $n $( ((n == 1)) && echo kernel || echo kernels)" || note "written, but there is no kernel in /boot yet"
+}
+
+kernels() { local k; for k in /boot/vmlinuz-* /boot/kernel-*; do echo "${k##*/}"; done; }
+
+# Does the menu list exactly the kernels there are? Menus written by hand are left alone.
+stale() {
+	local cfg=/boot/grub/grub.cfg
+	grep -qs 'automatically generated by grub-mkconfig' "$cfg" || return 1
+	[[ $(kernels | sort -u) != "$(grep -oE '/(vmlinuz|kernel)-[^ ]+' "$cfg" | sed 's|^/||' | sort -u)" ]]
+}
+
+version() { local v=; read -r v 2>/dev/null <"$1/usr/share/nimtoo/version"; echo "${v:-0.1}"; }
+
+# Nimtoo and Lotus themselves come as one kit from the newest release.
+renew() {
+	step "Nimtoo and Lotus"
+	local new=/opt/.nimtoo-new sum have want
+	rm -rf "$new" && mkdir -p "$new" || fail "$new could not be made"
+	sum=$(wget -qO- "$release/nimtoo-kit.tar.xz.sha256") && sum=${sum%% *} && [[ $sum =~ ^[0-9a-f]{64}$ ]] || { rm -r "$new"; return 1; }
+	if [[ $sum == "$(cat "$state/kit" 2>/dev/null)" ]]; then rm -r "$new"; note "$(version "$kit") is the newest"; return 0; fi
+	wget -qO "$new/kit" "$release/nimtoo-kit.tar.xz" || { rm -r "$new"; return 1; }
+	[[ $(sha256sum <"$new/kit") == "$sum "* ]] || { rm -r "$new"; fail "the new version arrived damaged. Nothing was changed. Try again"; }
+	mkdir "$new/root" && tar xpf "$new/kit" -C "$new/root" && [[ -x $new/root/usr/bin/nimctl && -x $new/root/usr/bin/lotus && -f $new/root/$kit/etc/lotus/distro ]] &&
+		"$new/root/opt/lotus/bin/lotus-engine" --version >/dev/null 2>&1 || { rm -r "$new"; fail "the new version does not work on this system. Nothing was changed"; }
+	have=$(version "$kit") want=$(version "$new/root/$kit")
+	if [[ $have != "$want" && $(printf '%s\n' "$have" "$want" | sort -V | tail -n 1) == "$have" ]]; then
+		rm -r "$new"; note "$have is newer than the published $want, so it stays"; return 0
+	fi
+	# Programs that run keep their old files, so all of it can be swapped.
+	rm -rf /opt/.lotus-old "$kit.old"
+	mv /opt/lotus /opt/.lotus-old && { mv "$new/root/opt/lotus" /opt/lotus || { mv /opt/.lotus-old /opt/lotus; false; }; } &&
+		cp -a "$new/root/$kit" "$kit.new" && mv "$kit" "$kit.old" && mv "$kit.new" "$kit" &&
+		install -m755 "$new/root/usr/bin/lotus" /usr/bin/.lotus.new && mv -f /usr/bin/.lotus.new /usr/bin/lotus &&
+		install -m755 "$new/root/usr/bin/nimctl" /usr/bin/.nimctl.new && mv -f /usr/bin/.nimctl.new /usr/bin/nimctl ||
+		fail "the new version could not be put in place. Is the disk full?"
+	rm -rf "$new" /opt/.lotus-old "$kit.old"
+	echo "$sum" >"$state/kit"
+	[[ $have == "$want" ]] && note "$want, renewed" || note "$have to $want"
+}
+
+update() {
+	(( EUID == 0 )) || fail "this changes the system, so it needs administrator rights. Nothing was changed"
+	[[ $(named) == nimtoo && ! -e $state/unfinished ]] || fail "this is not Nimtoo Linux yet. First: nimctl convert nimtoo"
+	umask 022
+	mkdir -p "$state" "$saved"
+	exec 9>"$state/lock" && flock -n 9 || fail "nimctl is already running"
+	mkdir -p /var/lib/lotus && flock -n /var/lib/lotus/lock true || fail "Lotus is working on something. Try again when it is done"
+	renew && exec "$0" continue "$1"         # the new nimctl does the rest
+	note "The newest Nimtoo could not be checked. Going on with the packages."
+	rest "$1"
+}
+
+rest() {
+	local now=(); [[ $1 != now ]] || now=(now)
+	look
+	step "Package lists"
+	lotus sync || fail "the package lists could not be fetched. Is the internet working?"
+	free
+	step "Packages"
+	lotus upgrade "${now[@]}" 9>&- || fail "not all packages were updated. To carry on: nimctl update"
+	! stale || boot
+	printf '\n%sNimtoo is up to date.%s\n' "$green" "$off"
+	local wait=(); mapfile -t wait < <(find /etc -name '._cfg????_*' 2>/dev/null)
+	(( ! ${#wait[@]} )) || note "New versions of settings files are waiting (${#wait[@]}). To choose: lotus settings"
+	local newest; newest=$(kernels | sed 's/^[a-z]*-//' | sort -V | tail -n 1)
+	[[ -z $newest || $newest == "$(uname -r)" ]] || note "Restart to use kernel $newest."
 }
 
 convert() {
@@ -149,11 +273,14 @@ convert() {
 	lists
 	name
 	look
+	free
 	rm -f "$state/unfinished"
 
 	printf '\n%sThis is Nimtoo Linux now.%s\n\n' "$green" "$off"
 	note "Next: a kernel and a boot menu"
 	note "  lotus build gentoo-kernel-bin sys-boot/grub"
+	note "and after grub-install:"
+	note "  nimctl boot"
 	echo
 	note "${dim}To see the new prompt, run: source /etc/profile${off}"
 }
@@ -161,6 +288,10 @@ convert() {
 case "$*" in
 	"convert nimtoo") convert ask ;;
 	"convert nimtoo now") convert now ;;
+	update) update ask ;;
+	"update now") update now ;;
+	"continue ask"|"continue now") rest "$2" ;;      # the second half of an update
+	boot) (( EUID == 0 )) || fail "this changes the system, so it needs administrator rights"; umask 022; boot ;;
 	""|help) help ;;
 	*) echo "nimctl does not know '$*'." >&2; echo >&2; help >&2; exit 2 ;;
 esac
