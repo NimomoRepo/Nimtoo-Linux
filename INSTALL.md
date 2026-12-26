@@ -21,6 +21,45 @@
 
 ---
 
+## Chapter 0: Installing or updating
+
+### 0.1 Installing
+
+New here? Go straight to Chapter 1.
+
+### 0.2 Updating
+
+Already on v0.2 or newer? One command, as root, updates your whole system:
+
+```bash
+nimctl update
+```
+
+### 0.3 Updating from v0.1
+
+v0.1 doesn't have that command yet, so you need to do this once, as root. Download the new Nimtoo kit:
+
+```bash
+curl -LO https://github.com/NimomoRepo/Nimtoo-Linux/releases/latest/download/nimtoo-kit.tar.xz
+```
+
+Unpack it and update your system !
+
+```bash
+tar xpf nimtoo-kit.tar.xz -C / && nimctl update
+```
+
+**Optional:** get the Nimtoo theme for GRUB:
+
+```bash
+nimctl boot
+```
+
+> [!NOTE]
+> If it says that new versions of settings files are waiting, run `lotus settings` to choose which ones to keep.
+
+---
+
 ## Chapter 1: Introduction
 
 ### 1.1 What is it?
